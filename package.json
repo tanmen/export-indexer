@@ -25,7 +25,7 @@
     "build": "unbuild"
   },
   "dependencies": {
-    "glob": "^14.0.6",
+    "glob": "^14.0.7",
     "ignore": "^5.1.8",
     "ora": "^7.0.1"
   },
