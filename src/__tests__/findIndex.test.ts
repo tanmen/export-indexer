@@ -1,7 +1,26 @@
-import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from "fs";
-import {tmpdir} from "os";
+import {execFileSync} from "child_process";
+import {chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from "fs";
+import {tmpdir, userInfo} from "os";
 import path from "path";
 import {findIndex} from "../findIndex";
+
+// The fs module object itself, which findIndex and glob read readdir from.
+const nodeFs: typeof import("fs") = require("fs");
+
+const touch = (file: string) => {
+  mkdirSync(path.dirname(file), {recursive: true});
+  writeFileSync(file, '');
+};
+// 'junction' lets Windows create it without admin rights; elsewhere it is ignored.
+const linkDir = (target: string, link: string) => symlinkSync(target, link, 'junction');
+
+// Takes away the right to list the directory (reading the files in it still works on Windows).
+const denyListing = (dir: string) => process.platform === 'win32'
+  ? execFileSync('icacls', [dir, '/deny', `${userInfo().username}:(RD)`])
+  : chmodSync(dir, 0o000);
+const allowListing = (dir: string) => process.platform === 'win32'
+  ? execFileSync('icacls', [dir, '/remove:d', userInfo().username])
+  : chmodSync(dir, 0o755);
 
 describe('findIndex', () => {
   test('find', () =>
@@ -12,21 +31,32 @@ describe('findIndex', () => {
         'items/.index'
       ]))
 
-  // What glob 7 returned for the same tree.
+  // What glob 7 returned for the same trees.
   describe('in a temporary tree', () => {
     let root: string;
     beforeAll(() => {
       root = mkdtempSync(path.join(tmpdir(), 'export-indexer-'));
       for (const dir of ['b', 'a', 'Z', '_x', '10', '9', 'é', 'c/d', '.hidden']) {
-        mkdirSync(path.join(root, 'tree', dir), {recursive: true});
-        writeFileSync(path.join(root, 'tree', dir, '.index'), '');
+        touch(path.join(root, 'tree', dir, '.index'));
       }
-      writeFileSync(path.join(root, 'tree', '.index'), '');
-      // 'junction' lets Windows create it without admin rights; elsewhere it is ignored.
-      symlinkSync(path.join(root, 'tree'), path.join(root, 'link'), 'junction');
-    });
-    afterAll(() => rmSync(root, {recursive: true, force: true}));
+      touch(path.join(root, 'tree', '.index'));
+      // Outside the tree, reached only through the links below.
+      touch(path.join(root, 'outside', '.index'));
+      touch(path.join(root, 'outside', 'sub', '.index'));
+      linkDir(path.join(root, 'outside'), path.join(root, 'tree', 'c', 'inner'));
+      linkDir(path.join(root, 'outside'), path.join(root, 'tree', '.dot-link'));
+      linkDir(path.join(root, 'tree'), path.join(root, 'link'));
 
+      touch(path.join(root, 'locked-tree', 'open', '.index'));
+      touch(path.join(root, 'locked-tree', 'locked', '.index'));
+      denyListing(path.join(root, 'locked-tree', 'locked'));
+    });
+    afterAll(() => {
+      allowListing(path.join(root, 'locked-tree', 'locked'));
+      rmSync(root, {recursive: true, force: true});
+    });
+
+    // A link to a directory gives the .index right under it, but is not searched further.
     const sorted = [
       '_x/.index',
       '.index',
@@ -35,6 +65,7 @@ describe('findIndex', () => {
       'a/.index',
       'b/.index',
       'c/d/.index',
+      'c/inner/.index',
       'é/.index',
       'Z/.index'
     ];
@@ -50,5 +81,30 @@ describe('findIndex', () => {
 
     test('cwd that is a file', () =>
       expect(findIndex(path.join(root, 'tree', '.index'))).rejects.toMatchObject({code: 'ENOTDIR'}))
+
+    test('a directory that cannot be listed', () =>
+      expect(findIndex(path.join(root, 'locked-tree')))
+        .rejects.toMatchObject({code: expect.stringMatching(/^(EACCES|EPERM)$/)}))
+
+    // A directory removed while searching (with --watch, say) is passed over, not an error.
+    test('a directory that is gone by the time it is read', async () => {
+      const gone = path.join(root, 'tree', 'b');
+      const goneAt = [path.resolve(gone), path.resolve(realpathSync(gone))];
+      const realReaddir = nodeFs.readdir;
+      // Called as (path, cb) by glob 7 and as (path, options, cb) by glob 14.
+      const spy = jest.spyOn(nodeFs, 'readdir').mockImplementation(((...args: unknown[]) => {
+        const dir = String(args[0]);
+        const cb = args[args.length - 1] as (er: Error) => void;
+        return goneAt.includes(path.resolve(dir))
+          ? process.nextTick(cb, Object.assign(new Error(`ENOENT: no such file or directory, scandir '${dir}'`), {code: 'ENOENT'}))
+          : (realReaddir as Function)(...args);
+      }) as unknown as typeof nodeFs.readdir);
+      try {
+        await expect(findIndex(path.join(root, 'tree'))).resolves.toContain('a/.index');
+        expect(spy).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 });
