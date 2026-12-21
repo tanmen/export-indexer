@@ -1,5 +1,5 @@
 import {execFileSync} from "child_process";
-import {chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from "fs";
+import {chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync} from "fs";
 import {tmpdir, userInfo} from "os";
 import path from "path";
 import {findIndex} from "../findIndex";
@@ -21,6 +21,26 @@ const denyListing = (dir: string) => process.platform === 'win32'
 const allowListing = (dir: string) => process.platform === 'win32'
   ? execFileSync('icacls', [dir, '/remove:d', userInfo().username])
   : chmodSync(dir, 0o755);
+
+// root (in a container, say) can list any directory, so the tests that need a
+// directory it cannot list are skipped there, and counted as skipped.
+const listingCanBeDenied = (() => {
+  const probe = mkdtempSync(path.join(tmpdir(), 'export-indexer-probe-'));
+  try {
+    denyListing(probe);
+    try {
+      readdirSync(probe);
+      return false;
+    } catch {
+      return true;
+    } finally {
+      allowListing(probe);
+    }
+  } finally {
+    rmSync(probe, {recursive: true, force: true});
+  }
+})();
+const testWithDeniedListing = listingCanBeDenied ? test : test.skip;
 
 describe('findIndex', () => {
   test('find', () =>
@@ -83,7 +103,7 @@ describe('findIndex', () => {
     test('cwd that is a file', () =>
       expect(findIndex(path.join(root, 'tree', '.index'))).rejects.toMatchObject({code: 'ENOTDIR'}))
 
-    test('a directory that cannot be listed', () =>
+    testWithDeniedListing('a directory that cannot be listed', () =>
       expect(findIndex(path.join(root, 'locked-tree')))
         .rejects.toMatchObject({code: expect.stringMatching(/^(EACCES|EPERM)$/)}))
 
@@ -96,7 +116,7 @@ describe('findIndex', () => {
     });
 
     // Windows lets anyone pass through a directory they cannot list.
-    test('cwd inside a directory that cannot be listed', () => {
+    testWithDeniedListing('cwd inside a directory that cannot be listed', () => {
       const found = findIndex(path.join(root, 'locked-tree', 'locked', 'inner'));
       return process.platform === 'win32'
         ? expect(found).resolves.toEqual(['.index'])
