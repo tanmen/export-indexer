@@ -49,6 +49,7 @@ describe('findIndex', () => {
 
       touch(path.join(root, 'locked-tree', 'open', '.index'));
       touch(path.join(root, 'locked-tree', 'locked', '.index'));
+      touch(path.join(root, 'locked-tree', 'locked', 'inner', '.index'));
       denyListing(path.join(root, 'locked-tree', 'locked'));
     });
     afterAll(() => {
@@ -85,6 +86,22 @@ describe('findIndex', () => {
     test('a directory that cannot be listed', () =>
       expect(findIndex(path.join(root, 'locked-tree')))
         .rejects.toMatchObject({code: expect.stringMatching(/^(EACCES|EPERM)$/)}))
+
+    // Windows reports ENOENT here, which glob 7 passed over.
+    test('cwd under a file', () => {
+      const found = findIndex(path.join(root, 'tree', '.index', 'child'));
+      return process.platform === 'win32'
+        ? expect(found).resolves.toEqual([])
+        : expect(found).rejects.toMatchObject({code: 'ENOTDIR'});
+    });
+
+    // Windows lets anyone pass through a directory they cannot list.
+    test('cwd inside a directory that cannot be listed', () => {
+      const found = findIndex(path.join(root, 'locked-tree', 'locked', 'inner'));
+      return process.platform === 'win32'
+        ? expect(found).resolves.toEqual(['.index'])
+        : expect(found).rejects.toMatchObject({code: 'EACCES'});
+    });
 
     // A directory removed while searching (with --watch, say) is passed over, not an error.
     test('a directory that is gone by the time it is read', async () => {

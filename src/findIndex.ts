@@ -1,4 +1,4 @@
-import {Dirent, readdir} from "fs";
+import {Dirent, readdir, Stats} from "fs";
 import {lstat, realpath, stat} from "fs/promises";
 import {join, relative, resolve, sep} from "path";
 import {glob} from "glob";
@@ -8,8 +8,8 @@ import {glob} from "glob";
 // - '/' separators; glob 14 uses '\' on Windows unless posix is set
 // - a cwd that is a symbolic link (or a junction) is searched; glob 14 does not
 //   descend into it when the pattern starts with '**', so pass its real path
-// - a cwd that is not a directory rejects with ENOTDIR and a missing cwd gives
-//   []; glob 14 gives [] for both
+// - a cwd that is not a directory (a file, or a path under one) rejects with
+//   ENOTDIR and a missing cwd gives []; glob 14 gives [] for both
 // - a directory that cannot be read rejects (glob 7's strict default); glob 14
 //   skips it and returns the rest
 // - a symbolic link to a directory gives the .index right under it, but is not
@@ -19,13 +19,25 @@ import {glob} from "glob";
 // The readdir errors that glob 7 passed over, even with strict.
 const passedOver = ['ENOTSUP', 'ENOTDIR', 'ENOENT', 'ELOOP', 'ENAMETOOLONG', 'UNKNOWN'];
 
+const invalidCwd = (cwd: string, code: string) => {
+  const path = resolve(cwd);
+  return Object.assign(new Error(`${code} invalid cwd ${path}`), {code, path});
+};
+
+// glob 7 read the cwd like any other directory, and an ENOTDIR or ENOTSUP there
+// was an invalid cwd.
 const searchableCwd = async (cwd: string): Promise<string> => {
-  const stats = await stat(cwd).catch(() => undefined);
-  if (!stats) return cwd;
-  if (!stats.isDirectory()) {
-    const path = resolve(cwd);
-    throw Object.assign(new Error(`ENOTDIR invalid cwd ${path}`), {code: 'ENOTDIR', path});
+  let stats: Stats;
+  try {
+    stats = await stat(cwd);
+  } catch (er) {
+    const code = (er as NodeJS.ErrnoException).code ?? '';
+    if (code === 'ENOTDIR' || code === 'ENOTSUP') throw invalidCwd(cwd, code);
+    // glob 14 gives [] for these too.
+    if (passedOver.includes(code)) return cwd;
+    throw er;
   }
+  if (!stats.isDirectory()) throw invalidCwd(cwd, 'ENOTDIR');
   return realpath(cwd);
 };
 
