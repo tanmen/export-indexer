@@ -42,11 +42,14 @@
     "resolutions (2026-12-22): dev-only overrides for Dependabot alerts that no parent release fixes yet.",
     "jest 30.5.2 (jest-config, jest-runtime, @jest/reporters) asks for glob ^13.0.6, and test-exclude 7 (under",
     "babel-plugin-istanbul) for glob ^10.4.1 and minimatch ^10.2.2. Every glob before 14.0.6 and every minimatch",
-    "before 11.0.8 has an advisory. svgo 4.1.0 and its css-select 6 (unbuild > mkdist > cssnano) ask for",
-    "css-what ^7.0.0; the fix is css-what 8.1.0.",
+    "before 11.0.8 has an advisory. svgo 4.1.0 (unbuild > mkdist > cssnano) asks for css-what ^7.0.0 and",
+    "css-select ^6.0.0, and css-select 6 for domutils ^3.2.2; the fixes are css-what 8.1.0 and domutils 4.1.0.",
+    "css-select 7 asks for css-what 8 and domutils 4 itself, so css-select is overridden, not what is under it",
+    "(2026-12-24).",
     "They only call glob.sync() / glob() with cwd, nodir, dot, posix, ignore and windowsPathsNoEscape,",
-    "minimatch(path, pattern, { dot, windowsPathsNoEscape }), and css-what's parse(), isTraversal(), SelectorType",
-    "and AttributeAction. Those work the same in glob 14, minimatch 11 and css-what 8 (8 is ESM-only).",
+    "minimatch(path, pattern, { dot, windowsPathsNoEscape }), css-what's parse(), isTraversal(), SelectorType",
+    "and AttributeAction, and css-select's is(), selectAll() and selectOne(). Those work the same in glob 14,",
+    "minimatch 11, css-what 8 and css-select 7 (the last two are ESM-only).",
     "None of these packages reach users: they are under devDependencies, and yarn.lock is not published.",
     "Each key names the old range, so a line stops matching once its parent asks for a fixed range. Delete it then."
   ],
@@ -57,7 +60,7 @@
     "test-exclude/glob@npm:^10.4.1": "npm:^14.0.6",
     "test-exclude/minimatch@npm:^10.2.2": "npm:^11.0.10",
     "svgo/css-what@npm:^7.0.0": "npm:^8.1.0",
-    "css-select/css-what@npm:^7.0.0": "npm:^8.1.0"
+    "svgo/css-select@npm:^6.0.0": "npm:^7.0.0"
   },
   "packageManager": "yarn@4.4.0"
 }
